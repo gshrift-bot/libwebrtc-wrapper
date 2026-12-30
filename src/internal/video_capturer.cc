@@ -16,6 +16,7 @@
 #include "api/video/i420_buffer.h"
 #include "api/video/video_frame_buffer.h"
 #include "api/video/video_rotation.h"
+#include "rtc_base/logging.h"
 
 namespace webrtc {
 namespace internal {
@@ -32,6 +33,36 @@ void VideoCapturer::OnFrame(const VideoFrame& frame) {
           frame.width(), frame.height(), frame.timestamp_us() * 1000,
           &cropped_width, &cropped_height, &out_width, &out_height)) {
     // Drop frame in order to respect frame rate constraint.
+    return;
+  }
+
+  auto processor = processing_slot_->Snapshot();
+  if (processor) {
+    std::lock_guard<std::mutex> lock(processing_mutex_);
+    auto output = processing_buffers_.CreateI420Buffer(out_width, out_height);
+    // Exhausted pool means drop. Never broadcast original pixels while attached.
+    if (!output) {
+      if (!processing_pool_warning_logged_) {
+        processing_pool_warning_logged_ = true;
+        RTC_LOG(LS_WARNING)
+            << "Camera processing output pool exhausted; dropping frame";
+      }
+      return;
+    }
+    auto input = frame.video_frame_buffer()->ToI420();
+    if (!input) return;
+    output->ScaleFrom(*input);
+    RTCMutableI420FrameV1 pixels = {
+        sizeof(RTCMutableI420FrameV1), out_width, out_height,
+        static_cast<int32_t>(frame.rotation()), frame.timestamp_us(),
+        output->MutableDataY(), output->MutableDataU(), output->MutableDataV(),
+        output->StrideY(), output->StrideU(), output->StrideV()};
+    if (!processor->Process(pixels)) libwebrtc::camera_processing::FillBlack(pixels);
+    VideoFrame processed(frame);
+    processed.set_video_frame_buffer(output);
+    // Processing may change pixels outside the camera's original update rect.
+    processed.set_update_rect({0, 0, out_width, out_height});
+    broadcaster_.OnFrame(processed);
     return;
   }
 
