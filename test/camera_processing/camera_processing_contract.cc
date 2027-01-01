@@ -14,9 +14,15 @@ struct Context {
   std::atomic<int> owners{0};
   std::promise<void> entered, resume;
   bool wait = false;
+  const bool* stopped_before_release = nullptr;
 };
 static void Retain(void* pointer) { ++static_cast<Context*>(pointer)->owners; }
-static void Release(void* pointer) { --static_cast<Context*>(pointer)->owners; }
+static void Release(void* pointer) {
+  auto* context = static_cast<Context*>(pointer);
+  Require(!context->stopped_before_release || *context->stopped_before_release,
+          "processing must remain retained until capture has stopped");
+  --context->owners;
+}
 static int Process(void* pointer, RTCMutableI420FrameV1* frame) {
   auto* context = static_cast<Context*>(pointer);
   if (context->wait) { context->entered.set_value(); context->resume.get_future().wait(); }
@@ -26,7 +32,39 @@ static int Process(void* pointer, RTCMutableI420FrameV1* frame) {
 static RTCCameraProcessorV1 Callback(Context& context) {
   return {sizeof(RTCCameraProcessorV1), &context, Retain, Release, Process};
 }
+struct StoppingCamera {
+  std::shared_ptr<Slot> slot = std::make_shared<Slot>();
+  bool stopped = false;
+  uint8_t last_pixel = 12;
+  std::shared_ptr<Slot> processing_slot() const { return slot; }
+  void StopCapture() {
+    auto processor = slot->Snapshot();
+    uint8_t y[4] = {last_pixel, 12, 12, 12}, u[1] = {128}, v[1] = {128};
+    RTCMutableI420FrameV1 frame{sizeof(RTCMutableI420FrameV1), 2, 2, 0, 0,
+                               y, u, v, 2, 1, 1};
+    if (processor) processor->Process(frame);
+    last_pixel = y[0];
+    stopped = true;
+  }
+};
 int main() {
+  Context stopping_context;
+  StoppingCamera stopping;
+  stopping_context.stopped_before_release = &stopping.stopped;
+  auto stopping_callback = Callback(stopping_context);
+  Require(stopping.slot->Attach(stopping_callback) != 0, "attach before stop");
+  StopCaptureAndClose(stopping);
+  Require(stopping.stopped && stopping.last_pixel == 77,
+          "last frame delivered during stop must remain processed");
+  Require(stopping_context.owners == 0 && !stopping.slot->Snapshot(),
+          "stopped capture releases processing");
+  Require(stopping.slot->Attach(stopping_callback) == 0,
+          "stopped capture must reject a new processor");
+  StoppingCamera ordinary;
+  StopCaptureAndClose(ordinary);
+  Require(ordinary.stopped && ordinary.last_pixel == 12,
+          "ordinary capture without an effect still stops normally");
+
   auto* api = LibWebRTCCameraProcessingV1();
   Require(api->version == 1, "versioned ABI");
   int camera = 0, unknown = 0;

@@ -36,8 +36,7 @@ class RTCVideoCapturerImpl : public RTCVideoCapturer {
 
   void StopCapture() override {
     if (video_capturer_ != nullptr) {
-      video_capturer_->processing_slot()->Close();
-      video_capturer_->StopCapture();
+      camera_processing::StopCaptureAndClose(*video_capturer_);
     }
   }
 

@@ -30,6 +30,13 @@ class Slot {
   std::shared_ptr<CallbackOwner> callback_;
 };
 
+template <typename Capturer>
+void StopCaptureAndClose(Capturer& capturer) {
+  // Frames delivered while the camera stops must still pass through processing.
+  capturer.StopCapture();
+  capturer.processing_slot()->Close();
+}
+
 void RegisterCapturer(const void* capturer, const std::shared_ptr<Slot>& slot);
 void UnregisterCapturer(const void* capturer);
 void FillBlack(const RTCMutableI420FrameV1& frame);
