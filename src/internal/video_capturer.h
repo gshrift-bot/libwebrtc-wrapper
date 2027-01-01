@@ -21,6 +21,8 @@
 #include "modules/video_capture/video_capture.h"
 #include "modules/video_capture/video_capture_factory.h"
 #include "pc/video_track_source.h"
+#include "common_video/include/video_frame_buffer_pool.h"
+#include "src/camera_processing_slot.h"
 
 namespace webrtc {
 namespace internal {
@@ -36,6 +38,10 @@ class VideoCapturer : public webrtc::VideoSourceInterface<VideoFrame> {
 
   virtual void StopCapture() {}
 
+  std::shared_ptr<libwebrtc::camera_processing::Slot> processing_slot() const {
+    return processing_slot_;
+  }
+
   void AddOrUpdateSink(webrtc::VideoSinkInterface<VideoFrame>* sink,
                        const webrtc::VideoSinkWants& wants) override;
   void RemoveSink(webrtc::VideoSinkInterface<VideoFrame>* sink) override;
@@ -49,6 +55,11 @@ class VideoCapturer : public webrtc::VideoSourceInterface<VideoFrame> {
 
   webrtc::VideoBroadcaster broadcaster_;
   webrtc::VideoAdapter video_adapter_;
+  std::shared_ptr<libwebrtc::camera_processing::Slot> processing_slot_ =
+      std::make_shared<libwebrtc::camera_processing::Slot>();
+  std::mutex processing_mutex_;
+  bool processing_pool_warning_logged_ = false;
+  webrtc::VideoFrameBufferPool processing_buffers_{false, 4};
 };
 }  // namespace internal
 }  // namespace webrtc

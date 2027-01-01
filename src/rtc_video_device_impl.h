@@ -15,7 +15,13 @@ class RTCVideoCapturerImpl : public RTCVideoCapturer {
  public:
   RTCVideoCapturerImpl(
       std::shared_ptr<webrtc::internal::VideoCapturer> video_capturer)
-      : video_capturer_(video_capturer) {}
+      : video_capturer_(video_capturer) {
+    camera_processing::RegisterCapturer(
+        static_cast<RTCVideoCapturer*>(this), video_capturer_->processing_slot());
+  }
+  ~RTCVideoCapturerImpl() override {
+    camera_processing::UnregisterCapturer(static_cast<RTCVideoCapturer*>(this));
+  }
   std::shared_ptr<webrtc::internal::VideoCapturer> video_capturer() {
     return video_capturer_;
   }
@@ -29,7 +35,9 @@ class RTCVideoCapturerImpl : public RTCVideoCapturer {
   }
 
   void StopCapture() override {
-    if (video_capturer_ != nullptr) video_capturer_->StopCapture();
+    if (video_capturer_ != nullptr) {
+      camera_processing::StopCaptureAndClose(*video_capturer_);
+    }
   }
 
  private:

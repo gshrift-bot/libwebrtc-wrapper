@@ -9,6 +9,47 @@ possible supported platforms
 - [x] Linux (x86,x64)
 - [x] Embedded Linux (armv7, arm64)
 
+## Optional camera processing (V1)
+
+`include/rtc_camera_processing.h` exposes the additive C entry point
+`LibWebRTCCameraProcessingV1`. Resolve this symbol dynamically and validate both
+the API version and struct size before use. Existing C++ virtual interfaces are
+unchanged. An older DLL without the symbol does not support processing.
+
+Acquire a binding with a live, owned `RTCVideoCapturer*`. Attach supplies a
+retained callback context and returns a generation; detach uses that generation
+so an old owner cannot remove a replacement. Detach does not wait for an
+in-flight callback. Keep the callback module loaded until every retained context
+has been released, and detach before releasing the binding. Stop or destruction
+closes the camera slot, including bindings whose underlying source is still
+alive. Attach and detach may run concurrently; releasing a binding must not
+race any call using it.
+
+Processing runs synchronously on the camera capture thread, after FPS adaptation,
+and affects all tracks and preview from that camera. The callback may only edit
+the DLL-owned I420 pixels during the call. The original buffer is not modified;
+frame metadata is preserved and the processed frame marks the whole image dirty.
+A zero callback result emits black. Failure to acquire an output buffer drops
+the frame and logs a warning once per capturer; the pool holds at most four
+buffers at a fixed resolution. A callback
+must not throw or retain plane pointers. No callback leaves the original camera
+path active. Audio, screen capture, and encoded frame cryptors are separate paths.
+
+The focused ownership/concurrency test needs no WebRTC source checkout:
+
+```powershell
+cmake -S test/camera_processing -B out/camera-processing -A x64
+cmake --build out/camera-processing --config Release
+ctest --test-dir out/camera-processing -C Release --output-on-failure
+```
+
+This test does not compile the VCM integration. A full GN build and real camera
+acceptance are required before replacing a shipping DLL. To reproduce the
+shipping Ostrean M144 engine, use WebRTC commit
+`30d5e63ae91da483e06577b5c35ee91cc5e5c3db` and retain the existing capture-buffer
+patch. Run the stock Windows build script only in a disposable build directory:
+it performs force checkout and cleanup of its downloaded source tree.
+
 ## Note
 
 Use the https://github.com/webrtc-sdk/webrtc.git branch m144_release to compile.
